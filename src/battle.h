@@ -31,18 +31,9 @@ void Attack(int attacker, int target);
 
 // ---------------------------------------------------------------- group orders
 
-typedef enum {
-    ORDER_ADVANCE,   // march straight toward the enemy's side of the field
-    ORDER_HOLD,      // stay in place, fight whatever is in range
-    ORDER_CHARGE,    // each unit runs at the nearest enemy
-    ORDER_COUNT
-} Order;
-
-const char *OrderName(Order o);
-const char *OrderHelp(Order o);
-
+// Every unit of the group runs at the nearest enemy (the G key).
 // Returns how many units actually changed cell.
-int GiveOrder(GroupId g, Order o);
+int ChargeGroup(GroupId g);
 
 // Move the whole group so that its centre goes to `destination`, keeping its shape
 // (each unit goes as far as it can this turn).
@@ -57,7 +48,8 @@ Cell GroupCentre(GroupId g);
 // The Roman AI: every Roman unit marches toward the nearest enemy.
 void PlanRomanTurn(void);
 
-// Mark every living unit of group g to fight whatever is in range (used for "Hold").
+// Mark every living unit of group g to fight whatever is in range, without moving
+// (groups the player gave no order to, at the end of the turn).
 void HoldGroup(GroupId g);
 
 // Every unit marked "wantsAttack" attacks an enemy in range (the weakest one).

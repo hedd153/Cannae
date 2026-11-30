@@ -200,21 +200,119 @@ void DrawPopups(void)
     }
 }
 
-void DrawFormationPreview(Formation f)
+void DrawSlots(const Slot slots[], int count, float alpha)
 {
-    Slot slots[MAX_SLOTS];
-    int count = CarthageFormation(f, slots);
     for (int s = 0; s < count; s++)
         DrawClassShape(CellCenter(slots[s].cell), GROUPS[slots[s].group].unitClass, UNIT_SIZE,
-                       Fade(CARTHAGE_COLOR, 0.5f), Fade(BLACK, 0.3f));
+                       Fade(CARTHAGE_COLOR, alpha), Fade(BLACK, 0.3f));
+}
+
+void DrawFormationPreview(Formation f)
+{
+    if (f == FORMATION_CUSTOM) {
+        DrawDeployZone();
+        return;
+    }
+    Slot slots[MAX_SLOTS];
+    int count = CarthageFormation(f, slots);
+    DrawSlots(slots, count, 0.5f);
+}
+
+void DrawDeployZone(void)
+{
+    static bool zone[GRID_ROWS][GRID_COLS];
+    for (int j = 0; j < GRID_ROWS; j++)
+        for (int i = 0; i < GRID_COLS; i++)
+            zone[j][i] = InDeployZone((Cell){ i, j });
+    DrawGroupRange(zone);   // same light-blue outline as a group's range
+}
+
+void DrawBlockGhost(GroupId g, const Cell cells[], int count, bool valid)
+{
+    Color fill = valid ? Fade(SKYBLUE, 0.6f) : Fade(RED, 0.5f);
+    for (int n = 0; n < count; n++)
+        DrawClassShape(CellCenter(cells[n]), GROUPS[g].unitClass, UNIT_SIZE, fill, Fade(WHITE, 0.7f));
 }
 
 // ================================================================ screen space
 
-Rectangle ChoiceButtonRect(int index)
+Rectangle ChoiceButtonRect(int index, int count)
 {
-    return (Rectangle){ SCREEN_WIDTH / 2.0f - 390 + index * 400, SCREEN_HEIGHT - 130, 380, 90 };
+    float width = 340, gap = 20;
+    float total = count * width + (count - 1) * gap;
+    return (Rectangle){ SCREEN_WIDTH / 2.0f - total / 2 + index * (width + gap), SCREEN_HEIGHT - 130, width, 90 };
 }
+
+// ---------------------------------------------------------------- block tray
+
+#define TRAY_HEIGHT 160
+#define TILE_WIDTH  196
+#define TILE_GAP    10
+
+// Top of the tray on screen: it eases in, fast at first and slowing at the end.
+static float TrayTop(float slide)
+{
+    float eased = 1 - (1 - slide) * (1 - slide);
+    return (eased - 1) * TRAY_HEIGHT;
+}
+
+float TrayBottom(float slide)
+{
+    return TrayTop(slide) + TRAY_HEIGHT;
+}
+
+Rectangle TrayTileRect(int g, float slide)
+{
+    float total = CARTHAGE_GROUP_COUNT * TILE_WIDTH + (CARTHAGE_GROUP_COUNT - 1) * TILE_GAP;
+    float x = SCREEN_WIDTH / 2.0f - total / 2 + g * (TILE_WIDTH + TILE_GAP);
+    return (Rectangle){ x, TrayTop(slide) + 34, TILE_WIDTH, 96 };
+}
+
+void DrawBlockTray(float slide, int held, const bool placed[], int hovered, const char *help)
+{
+    float top = TrayTop(slide);
+    DrawRectangle(0, (int)top, SCREEN_WIDTH, TRAY_HEIGHT, Fade(BLACK, 0.8f));
+    DrawLine(0, (int)(top + TRAY_HEIGHT), SCREEN_WIDTH, (int)(top + TRAY_HEIGHT), GOLD);
+    DrawTextCentered("Build your formation", SCREEN_WIDTH / 2, (int)top + 8, 22, GOLD);
+
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++) {
+        Rectangle r = TrayTileRect(g, slide);
+        DrawPanel(r, g == held || g == hovered);
+        if (g == held)
+            DrawRectangleLinesEx(r, 3, GOLD);
+
+        char name[48];
+        snprintf(name, sizeof name, "%d. %s", g + 1, GROUPS[g].name);
+        Color textColor = placed[g] ? GRAY : WHITE;
+        DrawText(name, (int)r.x + 8, (int)r.y + 6, 16, textColor);
+
+        // A small picture of the block, centred in the tile below the name.
+        Cell cells[MAX_BLOCK_CELLS];
+        int count = BlockCells((GroupId)g, 0, (Cell){ 0, 0 }, cells);
+        int minI = cells[0].i, maxI = cells[0].i, minJ = cells[0].j, maxJ = cells[0].j;
+        for (int n = 1; n < count; n++) {
+            if (cells[n].i < minI) minI = cells[n].i;
+            if (cells[n].i > maxI) maxI = cells[n].i;
+            if (cells[n].j < minJ) minJ = cells[n].j;
+            if (cells[n].j > maxJ) maxJ = cells[n].j;
+        }
+        float spacing = 12, size = 4.5f;
+        float midI = (minI + maxI) / 2.0f, midJ = (minJ + maxJ) / 2.0f;
+        Vector2 centre = { r.x + r.width / 2, r.y + 54 };
+        Color fill = placed[g] ? Fade(SKYBLUE, 0.25f) : SKYBLUE;
+        for (int n = 0; n < count; n++) {
+            Vector2 p = { centre.x + (cells[n].i - midI) * spacing, centre.y + (cells[n].j - midJ) * spacing };
+            DrawClassShape(p, GROUPS[g].unitClass, size, fill, Fade(BLACK, 0.5f));
+        }
+
+        if (placed[g])
+            DrawTextCentered("placed", (int)(r.x + r.width / 2), (int)(r.y + r.height - 20), 14, GREEN);
+    }
+
+    DrawTextCentered(help, SCREEN_WIDTH / 2, (int)(top + TRAY_HEIGHT - 24), 18, LIGHTGRAY);
+}
+
+// ---------------------------------------------------------------- buttons
 
 Rectangle EndTurnButtonRect(void)
 {
@@ -236,16 +334,6 @@ Rectangle GroupRowRect(int index)
     return (Rectangle){ 14, HUD_TOP + 42 + index * 44.0f, 292, 40 };
 }
 
-Rectangle OrderMenuRect(Vector2 menuPos)
-{
-    return (Rectangle){ menuPos.x, menuPos.y, 270, 34 + ORDER_COUNT * 46 + 26 };
-}
-
-Rectangle OrderButtonRect(Vector2 menuPos, Order o)
-{
-    return (Rectangle){ menuPos.x + 6, menuPos.y + 34 + o * 46.0f, 258, 42 };
-}
-
 bool IsMouseOverHud(void)
 {
     float y = GetMousePosition().y;
@@ -260,9 +348,9 @@ void DrawBriefing(void)
 
     int x = (int)box.x + 40;
     DrawText("Cannae, Apulia - 2 August 216 BC", x, 155, 34, GOLD);
-    DrawText("Eight Roman legions and their allies, about 86,000 men under the\n"
-             "consuls Varro and Paullus, have come to crush you on the plain\n"
-             "between the river Aufidus and the hills of Cannae.\n\n"
+    DrawText("A Roman army of about 45,000 men under the consuls Varro and\n"
+             "Paullus has come to crush you on the plain between the river\n"
+             "Aufidus and the hills of Cannae.\n\n"
              "You command about 50,000: Gallic and Spanish infantry, African\n"
              "veterans, Balearic slingers and the best cavalry of the age.\n\n"
              "You command your army group by group: the cavalry wings, the\n"
@@ -275,15 +363,15 @@ void DrawBriefing(void)
 }
 
 void DrawChoiceMenu(const char *title, const char *subtitle,
-                    const char *names[2], const char *descriptions[2], int hovered)
+                    const char *names[], const char *descriptions[], int count, int hovered)
 {
     Rectangle box = { SCREEN_WIDTH / 2.0f - 300, 20, 600, 70 };
     DrawPanel(box, false);
     DrawTextCentered(title, SCREEN_WIDTH / 2, 30, 30, GOLD);
     DrawTextCentered(subtitle, SCREEN_WIDTH / 2, 66, 16, LIGHTGRAY);
 
-    for (int c = 0; c < 2; c++) {
-        Rectangle r = ChoiceButtonRect(c);
+    for (int c = 0; c < count; c++) {
+        Rectangle r = ChoiceButtonRect(c, count);
         DrawPanel(r, c == hovered);
         char name[64];
         snprintf(name, sizeof name, "%d. %s", c + 1, names[c]);
@@ -341,8 +429,8 @@ void DrawHud(int turn, int maxTurns, const char *status, bool showButtons, bool 
 
     // Bottom bar: controls.
     DrawRectangle(0, SCREEN_HEIGHT - HUD_BOTTOM, SCREEN_WIDTH, HUD_BOTTOM, Fade(BLACK, 0.75f));
-    DrawText("Pick a group in the panel or right-click it, then click the map to move / an enemy to charge"
-             "   G: all charge   Z: undo turn   Space: end turn",
+    DrawText("Click a unit or a panel row: select its group, then click the map to move it / an enemy to charge"
+             "   Right-click: deselect   G: all charge   Z: undo   Space: end turn",
              12, SCREEN_HEIGHT - HUD_BOTTOM + 8, 14, LIGHTGRAY);
 }
 
@@ -374,26 +462,6 @@ void DrawGroupPanel(int selectedGroup, const bool groupDone[])
         Color statusColor = (alive == 0) ? GRAY : groupDone[g] ? GRAY : LIME;
         DrawText(status, (int)(r.x + r.width) - MeasureText(status, 16) - 8, (int)r.y + 12, 16, statusColor);
     }
-}
-
-void DrawOrderMenu(Vector2 menuPos, GroupId g, bool done)
-{
-    Rectangle menu = OrderMenuRect(menuPos);
-    DrawPanel(menu, false);
-    DrawText(GROUPS[g].name, (int)menu.x + 10, (int)menu.y + 8, 20, GOLD);
-
-    for (int o = 0; o < ORDER_COUNT; o++) {
-        Rectangle b = OrderButtonRect(menuPos, (Order)o);
-        bool hovered = !done && CheckCollisionPointRec(GetMousePosition(), b);
-        DrawPanel(b, hovered);
-        Color textColor = done ? GRAY : WHITE;
-        DrawText(OrderName((Order)o), (int)b.x + 10, (int)b.y + 4, 18, textColor);
-        DrawText(OrderHelp((Order)o), (int)b.x + 10, (int)b.y + 24, 13, done ? GRAY : LIGHTGRAY);
-    }
-
-    const char *footer = done ? "This group has already acted this turn."
-                              : "...or left-click the map to move the group.";
-    DrawText(footer, (int)menu.x + 10, (int)(menu.y + menu.height) - 20, 13, LIGHTGRAY);
 }
 
 void DrawResult(void)

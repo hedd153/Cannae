@@ -1,14 +1,15 @@
 // main.c — Cannae prototype: game phases, player input and camera.
 //
-//   Briefing -> choose a formation -> Hannibal's army marches out of the bottom camp
+//   Briefing -> choose a formation (or place your own blocks)
+//   -> Hannibal's army marches out of the bottom camp
 //   -> the Roman army marches out of the top camp -> 10 turns of battle -> result
 //
 // The player commands groups (left cavalry, centre, ...), not single units:
-//   click a group in the side panel, or right-click one of its units, to select it
-//   right-click a unit       also opens the order menu: Advance / Hold / Charge
+//   left-click a unit (or a row of the side panel)  select its group
 //   then left-click the map  the group moves there, keeping its shape
 //   or left-click an enemy   the group charges it
-// Left-clicking your own unit on the map does nothing.
+//   right-click              deselect
+//   G                        every group that hasn't acted charges
 // Camera (always): arrow keys / WASD or right mouse drag to scroll, wheel to zoom,
 // F1 to show the grid and terrain.
 #include "raylib.h"
@@ -17,6 +18,7 @@
 #include "formation.h"
 #include "battle.h"
 #include "draw.h"
+#include <stdio.h>
 #include <time.h>
 
 #define MAX_TURNS      10
@@ -32,8 +34,8 @@ static const Vector2 TOP_CAMP    = { 392.0f, 309.0f };   // Roman camp
 
 typedef enum {
     PHASE_BRIEFING,
-    PHASE_DIFFICULTY,        // the player picks historical or fun
     PHASE_FORMATION,         // the player picks a formation
+    PHASE_CUSTOM,            // the player places one block per group
     PHASE_DEPLOY_CARTHAGE,   // Hannibal's army marches into position
     PHASE_DEPLOY_ROME,       // then the Roman army
     PHASE_PLAYER_TURN,
@@ -44,14 +46,19 @@ typedef enum {
 static Phase phase = PHASE_BRIEFING;
 static float phaseTime = 0.0f;    // seconds since the phase started
 static int turn = 1;
-static int hoveredChoice = -1;        // button under the mouse in the difficulty/formation menus
-static Difficulty difficulty = DIFFICULTY_HISTORICAL;
+static int hoveredChoice = -1;        // button under the mouse in the formation menu
+
+// Custom formation: the player picks a block from the tray at the top, then places it.
+static bool blockPlaced[CARTHAGE_GROUP_COUNT];                    // this group's block is on the map
+static Cell blockCells[CARTHAGE_GROUP_COUNT][MAX_BLOCK_CELLS];    // where it stands
+static int blockCellCount[CARTHAGE_GROUP_COUNT];
+static int heldBlock = -1;                         // block picked from the tray (-1 = none)
+static int blockRotation = 0;                      // quarter turns of the held block
+static int hoveredTile = -1;                       // tray tile under the mouse
 
 // Player's turn.
 static int selectedGroup = -1;
 static bool groupDone[GROUP_COUNT];   // this group has received its order this turn
-static bool menuOpen = false;         // the right-click order menu
-static Vector2 menuPos;
 static bool resolving = false;        // an order's units are moving; attacks come next
 static Vector2 rightPressPos;
 
@@ -135,11 +142,8 @@ static void MarchOutOfCamp(const Slot slots[], int count, Vector2 camp)
         AddUnit(slots[s].group, slots[s].cell, camp, s * SPAWN_INTERVAL);
 }
 
-static void StartDeployment(Formation f)
+static void StartDeployment(const Slot slots[], int count)
 {
-    Slot slots[MAX_SLOTS];
-    int count = CarthageFormation(f, slots);
-
     ClearUnits();
     ClearEffects();
     MarchOutOfCamp(slots, count, BOTTOM_CAMP);
@@ -150,7 +154,7 @@ static void StartDeployment(Formation f)
 static void StartRomanDeployment(void)
 {
     Slot slots[MAX_SLOTS];
-    int count = RomanFormation(slots, difficulty);
+    int count = RomanFormation(slots);
 
     MarchOutOfCamp(slots, count, TOP_CAMP);
     phase = PHASE_DEPLOY_ROME;
@@ -175,7 +179,6 @@ static void ResetPlayerTurnState(void)
         groupDone[g] = (g >= CARTHAGE_GROUP_COUNT) || GroupUnitsAlive((GroupId)g) == 0;
     selectedGroup = -1;
     rangeGroup = -1;
-    menuOpen = false;
     resolving = false;
     ordersGiven = false;
     phase = PHASE_PLAYER_TURN;
@@ -219,7 +222,6 @@ static void EndPlayerTurn(void)
     ResolveAttacks();
 
     selectedGroup = -1;
-    menuOpen = false;
     if (TotalMen(SIDE_ROME) == 0)
         phase = PHASE_RESULT;
     else
@@ -255,21 +257,8 @@ static void FinishOrder(int g)
     groupDone[g] = true;
     resolving = true;
     ordersGiven = true;
-    menuOpen = false;
     selectedGroup = -1;
     rangeGroup = -1;    // units moved: any saved range is out of date
-}
-
-static void OpenOrderMenu(int g)
-{
-    selectedGroup = g;
-    menuOpen = true;
-    menuPos = GetMousePosition();
-
-    // Keep the menu on screen.
-    Rectangle r = OrderMenuRect(menuPos);
-    if (menuPos.x + r.width > SCREEN_WIDTH) menuPos.x = SCREEN_WIDTH - r.width;
-    if (menuPos.y + r.height > SCREEN_HEIGHT - HUD_BOTTOM) menuPos.y = SCREEN_HEIGHT - HUD_BOTTOM - r.height;
 }
 
 // Which group row of the side panel is under the mouse, or -1.
@@ -283,25 +272,8 @@ static int GroupRowUnderMouse(void)
 
 static void HandleLeftClick(Cell hovered)
 {
-    Vector2 mouse = GetMousePosition();
-
-    // Order menu: pick an order, or click elsewhere to close it.
-    if (menuOpen) {
-        if (CheckCollisionPointRec(mouse, OrderMenuRect(menuPos))) {
-            for (int o = 0; o < ORDER_COUNT; o++)
-                if (CheckCollisionPointRec(mouse, OrderButtonRect(menuPos, (Order)o)) &&
-                    !groupDone[selectedGroup]) {
-                    GiveOrder((GroupId)selectedGroup, (Order)o);
-                    FinishOrder(selectedGroup);
-                }
-        } else {
-            menuOpen = false;
-        }
-        return;
-    }
-
     // Side panel: select a group.
-    if (CheckCollisionPointRec(mouse, GroupPanelRect())) {
+    if (CheckCollisionPointRec(GetMousePosition(), GroupPanelRect())) {
         int row = GroupRowUnderMouse();
         if (row >= 0)
             selectedGroup = row;
@@ -313,7 +285,7 @@ static void HandleLeftClick(Cell hovered)
     // On the map.
     int k = UnitAtCell(hovered);
     if (k >= 0 && units[k].side == SIDE_CARTHAGE) {
-        return;                                          // own unit: left-click does nothing
+        selectedGroup = units[k].group;                 // select this unit's group
     } else if (selectedGroup >= 0 && !groupDone[selectedGroup]) {
         if (k >= 0) {
             ChargeEnemy((GroupId)selectedGroup, k);      // clicked a Roman unit
@@ -327,28 +299,24 @@ static void HandleLeftClick(Cell hovered)
     }
 }
 
-static void HandleRightClick(Cell hovered)
+// True on the frame a short right-click ends (a right drag scrolls the map instead).
+// Call it once per frame.
+static bool ShortRightClick(void)
 {
-    // A right drag scrolls the map: only a short click counts.
     if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
         rightPressPos = GetMousePosition();
     if (!IsMouseButtonReleased(MOUSE_BUTTON_RIGHT))
-        return;
+        return false;
     float dx = GetMousePosition().x - rightPressPos.x;
     float dy = GetMousePosition().y - rightPressPos.y;
-    if (dx * dx + dy * dy >= 25)
-        return;
+    return dx * dx + dy * dy < 25;
+}
 
-    int row = GroupRowUnderMouse();
-    int k = UnitAtCell(hovered);
-    if (row >= 0) {
-        OpenOrderMenu(row);
-    } else if (!IsMouseOverHud() && k >= 0 && units[k].side == SIDE_CARTHAGE) {
-        OpenOrderMenu(units[k].group);
-    } else {
-        menuOpen = false;
+// A short right-click deselects.
+static void HandleRightClick(void)
+{
+    if (ShortRightClick())
         selectedGroup = -1;
-    }
 }
 
 static void UpdatePlayerTurn(Cell hovered)
@@ -381,7 +349,7 @@ static void UpdatePlayerTurn(Cell hovered)
         int ordered = 0, moved = 0;
         for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++)
             if (!groupDone[g]) {
-                moved += GiveOrder((GroupId)g, ORDER_CHARGE);
+                moved += ChargeGroup((GroupId)g);
                 FinishOrder(g);
                 ordered++;
             }
@@ -392,8 +360,151 @@ static void UpdatePlayerTurn(Cell hovered)
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         HandleLeftClick(hovered);
-    HandleRightClick(hovered);
+    HandleRightClick();
 }
+
+// ================================================================ custom formation
+
+static void StartCustomFormation(void)
+{
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++)
+        blockPlaced[g] = false;
+    heldBlock = -1;
+    blockRotation = 0;
+    phase = PHASE_CUSTOM;
+    phaseTime = 0.0f;    // the tray slides down from the top
+}
+
+// Turn every placed block into formation slots (in group order). Returns the number of slots.
+static int CustomSlots(Slot slots[])
+{
+    int count = 0;
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++) {
+        if (!blockPlaced[g])
+            continue;
+        for (int n = 0; n < blockCellCount[g]; n++) {
+            slots[count].group = (GroupId)g;
+            slots[count].cell = blockCells[g][n];
+            count++;
+        }
+    }
+    return count;
+}
+
+static int BlocksPlaced(void)
+{
+    int n = 0;
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++)
+        if (blockPlaced[g])
+            n++;
+    return n;
+}
+
+// Which placed block covers cell c, or -1.
+static int BlockAtCell(Cell c)
+{
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++) {
+        if (!blockPlaced[g])
+            continue;
+        for (int n = 0; n < blockCellCount[g]; n++)
+            if (blockCells[g][n].i == c.i && blockCells[g][n].j == c.j)
+                return g;
+    }
+    return -1;
+}
+
+// Can a block go on these cells? All in the deploy zone, none already taken.
+static bool BlockFits(const Cell cells[], int count)
+{
+    for (int n = 0; n < count; n++)
+        if (!InDeployZone(cells[n]) || BlockAtCell(cells[n]) >= 0)
+            return false;
+    return true;
+}
+
+// Pick block g up (from the tray, or off the map if it was placed).
+static void HoldBlock(int g)
+{
+    blockPlaced[g] = false;
+    heldBlock = g;
+}
+
+static void UpdateCustomFormation(Cell hovered)
+{
+    float slide = phaseTime / TRAY_SLIDE_TIME;
+    if (slide > 1) slide = 1;
+
+    hoveredTile = -1;
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++)
+        if (CheckCollisionPointRec(GetMousePosition(), TrayTileRect(g, slide)))
+            hoveredTile = g;
+    bool overTray = GetMousePosition().y < TrayBottom(slide);
+
+    if (IsKeyPressed(KEY_R))
+        blockRotation = (blockRotation + 1) % 4;
+
+    // Keys 1-6 pick a block, like clicking its tile.
+    for (int g = 0; g < CARTHAGE_GROUP_COUNT; g++)
+        if (IsKeyPressed(KEY_ONE + g))
+            HoldBlock(g);
+
+    // Right-click: put the held block back in the tray,
+    // or (holding nothing) take a placed block off the map.
+    if (ShortRightClick()) {
+        if (heldBlock >= 0) {
+            heldBlock = -1;
+        } else {
+            int g = BlockAtCell(hovered);
+            if (g >= 0)
+                blockPlaced[g] = false;
+        }
+        return;
+    }
+
+    // Every block placed: Enter sends the army out of the camp.
+    if (BlocksPlaced() == CARTHAGE_GROUP_COUNT && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE))) {
+        Slot slots[MAX_SLOTS];
+        int count = CustomSlots(slots);
+        StartDeployment(slots, count);
+        return;
+    }
+
+    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        return;
+
+    // Click a tile of the tray: pick that block (click it again to put it back).
+    if (overTray) {
+        if (hoveredTile >= 0) {
+            if (hoveredTile == heldBlock)
+                heldBlock = -1;
+            else
+                HoldBlock(hoveredTile);
+        }
+        return;
+    }
+    if (IsMouseOverHud())
+        return;
+
+    if (heldBlock >= 0) {
+        // Place the held block where the mouse is, if it fits.
+        Cell cells[MAX_BLOCK_CELLS];
+        int count = BlockCells((GroupId)heldBlock, blockRotation, hovered, cells);
+        if (BlockFits(cells, count)) {
+            for (int n = 0; n < count; n++)
+                blockCells[heldBlock][n] = cells[n];
+            blockCellCount[heldBlock] = count;
+            blockPlaced[heldBlock] = true;
+            heldBlock = -1;
+        }
+    } else {
+        // Holding nothing: clicking a placed block picks it up again.
+        int g = BlockAtCell(hovered);
+        if (g >= 0)
+            HoldBlock(g);
+    }
+}
+
+// ================================================================ main helpers
 
 // Is the mouse over a window/panel (so it isn't pointing at the map)?
 static bool MouseOverUi(void)
@@ -401,8 +512,7 @@ static bool MouseOverUi(void)
     Vector2 m = GetMousePosition();
     bool battle = phase == PHASE_PLAYER_TURN || phase == PHASE_ROME_TURN || phase == PHASE_RESULT;
     return IsMouseOverHud() ||
-           (battle && CheckCollisionPointRec(m, GroupPanelRect())) ||
-           (menuOpen && CheckCollisionPointRec(m, OrderMenuRect(menuPos)));
+           (battle && CheckCollisionPointRec(m, GroupPanelRect()));
 }
 
 // ================================================================ main
@@ -423,8 +533,7 @@ int main(void)
     Slot slots[MAX_SLOTS];
     CheckFormation("straight line", slots, CarthageFormation(FORMATION_STRAIGHT, slots));
     CheckFormation("crescent", slots, CarthageFormation(FORMATION_CRESCENT, slots));
-    CheckFormation("roman (historical)", slots, RomanFormation(slots, DIFFICULTY_HISTORICAL));
-    CheckFormation("roman (fun)", slots, RomanFormation(slots, DIFFICULTY_FUN));
+    CheckFormation("roman", slots, RomanFormation(slots));
 
     Camera2D camera = { 0 };
     camera.offset = (Vector2){ SCREEN_WIDTH / 2.0f, SCREEN_HEIGHT / 2.0f };
@@ -453,33 +562,35 @@ int main(void)
         case PHASE_BRIEFING:
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) ||
                 IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                phase = PHASE_DIFFICULTY;
+                phase = PHASE_FORMATION;
             break;
 
-        case PHASE_DIFFICULTY:
         case PHASE_FORMATION: {
-            // Two big buttons: click one, or press 1 / 2.
+            // One big button per formation: click one, or press 1 / 2 / 3.
             hoveredChoice = -1;
-            for (int c = 0; c < 2; c++)
-                if (CheckCollisionPointRec(GetMousePosition(), ChoiceButtonRect(c)))
+            for (int c = 0; c < FORMATION_COUNT; c++)
+                if (CheckCollisionPointRec(GetMousePosition(), ChoiceButtonRect(c, FORMATION_COUNT)))
                     hoveredChoice = c;
 
             int chosen = -1;
             if (IsKeyPressed(KEY_ONE)) chosen = 0;
             else if (IsKeyPressed(KEY_TWO)) chosen = 1;
+            else if (IsKeyPressed(KEY_THREE)) chosen = 2;
             else if (hoveredChoice >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) chosen = hoveredChoice;
 
-            if (chosen >= 0) {
-                if (phase == PHASE_DIFFICULTY) {
-                    difficulty = (Difficulty)chosen;
-                    phase = PHASE_FORMATION;
-                    hoveredChoice = -1;
-                } else {
-                    StartDeployment((Formation)chosen);
-                }
+            if (chosen == FORMATION_CUSTOM) {
+                StartCustomFormation();
+            } else if (chosen >= 0) {
+                Slot chosenSlots[MAX_SLOTS];
+                int count = CarthageFormation((Formation)chosen, chosenSlots);
+                StartDeployment(chosenSlots, count);
             }
             break;
         }
+
+        case PHASE_CUSTOM:
+            UpdateCustomFormation(hovered);
+            break;
 
         case PHASE_DEPLOY_CARTHAGE:
         case PHASE_DEPLOY_ROME:
@@ -507,7 +618,7 @@ int main(void)
             if (IsKeyPressed(KEY_ENTER)) {
                 ClearUnits();
                 ClearEffects();
-                phase = PHASE_DIFFICULTY;
+                phase = PHASE_FORMATION;
             }
             break;
         }
@@ -515,7 +626,7 @@ int main(void)
         // ------------------------------------------------ draw
         bool overUi = MouseOverUi();
         bool battle = phase == PHASE_PLAYER_TURN || phase == PHASE_ROME_TURN || phase == PHASE_RESULT;
-        bool canOrder = phase == PHASE_PLAYER_TURN && !resolving && !menuOpen &&
+        bool canOrder = phase == PHASE_PLAYER_TURN && !resolving &&
                         selectedGroup >= 0 && !groupDone[selectedGroup];
 
         BeginDrawing();
@@ -527,6 +638,19 @@ int main(void)
                 DrawDebugOverlay();
             if (phase == PHASE_FORMATION && hoveredChoice >= 0)
                 DrawFormationPreview((Formation)hoveredChoice);
+
+            // Custom formation: the zone, the blocks already placed, the held one under the mouse.
+            if (phase == PHASE_CUSTOM) {
+                DrawDeployZone();
+                Slot slots[MAX_SLOTS];
+                DrawSlots(slots, CustomSlots(slots), 0.9f);
+                if (heldBlock >= 0 && IsInsideGrid(hovered) &&
+                    GetMousePosition().y >= TrayBottom(1.0f)) {
+                    Cell cells[MAX_BLOCK_CELLS];
+                    int count = BlockCells((GroupId)heldBlock, blockRotation, hovered, cells);
+                    DrawBlockGhost((GroupId)heldBlock, cells, count, BlockFits(cells, count));
+                }
+            }
 
             // How far the selected group can go this turn.
             if (canOrder) {
@@ -559,20 +683,28 @@ int main(void)
         case PHASE_BRIEFING:
             DrawBriefing();
             break;
-        case PHASE_DIFFICULTY: {
-            const char *names[2] = { DifficultyName(DIFFICULTY_HISTORICAL), DifficultyName(DIFFICULTY_FUN) };
-            const char *descs[2] = { DifficultyDescription(DIFFICULTY_HISTORICAL),
-                                     DifficultyDescription(DIFFICULTY_FUN) };
-            DrawChoiceMenu("Choose the difficulty", "Click (or press 1 / 2)", names, descs, hoveredChoice);
+        case PHASE_FORMATION: {
+            const char *names[FORMATION_COUNT], *descs[FORMATION_COUNT];
+            for (int f = 0; f < FORMATION_COUNT; f++) {
+                names[f] = FormationName((Formation)f);
+                descs[f] = FormationDescription((Formation)f);
+            }
+            DrawChoiceMenu("Choose your formation",
+                           "Hover to preview it on the map - click (or press 1 / 2 / 3)",
+                           names, descs, FORMATION_COUNT, hoveredChoice);
             break;
         }
-        case PHASE_FORMATION: {
-            const char *names[2] = { FormationName(FORMATION_STRAIGHT), FormationName(FORMATION_CRESCENT) };
-            const char *descs[2] = { FormationDescription(FORMATION_STRAIGHT),
-                                     FormationDescription(FORMATION_CRESCENT) };
-            DrawChoiceMenu("Choose your formation",
-                           "Hover to preview it on the map - click (or press 1 / 2) to deploy",
-                           names, descs, hoveredChoice);
+        case PHASE_CUSTOM: {
+            float slide = phaseTime / TRAY_SLIDE_TIME;
+            if (slide > 1) slide = 1;
+            const char *help;
+            if (BlocksPlaced() == CARTHAGE_GROUP_COUNT)
+                help = "Every block is placed - press Enter to march out   (click a block to move it)";
+            else if (heldBlock >= 0)
+                help = "Click the blue zone to place it   R: rotate   right-click: put it back";
+            else
+                help = "Click a block (or press 1-6), then place it in the blue zone   Right-click a placed block: remove it";
+            DrawBlockTray(slide, heldBlock, blockPlaced, hoveredTile, help);
             break;
         }
         case PHASE_DEPLOY_CARTHAGE:
@@ -599,8 +731,6 @@ int main(void)
             if (hoveredUnit >= 0 && !overUi && phase != PHASE_RESULT)
                 DrawUnitTooltip(hoveredUnit);
         }
-        if (phase == PHASE_PLAYER_TURN && menuOpen)
-            DrawOrderMenu(menuPos, (GroupId)selectedGroup, groupDone[selectedGroup]);
         if (noticeTimer > 0)   // fades out during its last half second
             DrawNotice(noticeText, noticeTimer < 0.5f ? noticeTimer / 0.5f : 1.0f);
         if (phase == PHASE_RESULT)

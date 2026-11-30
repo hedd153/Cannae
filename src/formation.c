@@ -18,14 +18,18 @@ static void AddLine(Slot slots[], int *count, GroupId group, int colFrom, int co
 
 const char *FormationName(Formation f)
 {
-    return (f == FORMATION_STRAIGHT) ? "Straight line" : "Hannibal's crescent";
+    if (f == FORMATION_STRAIGHT) return "Straight line";
+    if (f == FORMATION_CRESCENT) return "Hannibal's crescent";
+    return "Your own formation";
 }
 
 const char *FormationDescription(Formation f)
 {
     if (f == FORMATION_STRAIGHT)
-        return "One even line: infantry in the centre,\ncavalry on both wings.";
-    return "Gauls and Spaniards bulge toward Rome,\nAfrican veterans wait on the wings.";
+        return "One even line: infantry in the\ncentre, cavalry on both wings.";
+    if (f == FORMATION_CRESCENT)
+        return "Gauls and Spaniards bulge toward\nRome, Africans wait on the wings.";
+    return "Place each group's block yourself\nin the blue zone (R: rotate).";
 }
 
 int CarthageFormation(Formation f, Slot slots[])
@@ -44,7 +48,7 @@ int CarthageFormation(Formation f, Slot slots[])
         AddLine(slots, &n, GROUP_RIGHT_AFRICANS, 29, 30, 21);
         AddLine(slots, &n, GROUP_RIGHT_CAVALRY, 32, 35, 20);     // right wing, by the hills
         AddLine(slots, &n, GROUP_RIGHT_CAVALRY, 32, 35, 21);
-    } else {
+    } else if (f == FORMATION_CRESCENT) {
         // Centre: a crescent 13 columns wide (17 to 29), symmetric around column 23.
         // bulge[c] = how many rows column c is pushed toward the Romans, taken from
         // a circle: round(4 * (1 - (x/6)^2)) for x = -6 .. 6.
@@ -74,35 +78,70 @@ int CarthageFormation(Formation f, Slot slots[])
     return n;
 }
 
-const char *DifficultyName(Difficulty d)
-{
-    return (d == DIFFICULTY_HISTORICAL) ? "Historically accurate" : "Fun";
-}
-
-const char *DifficultyDescription(Difficulty d)
-{
-    if (d == DIFFICULTY_HISTORICAL)
-        return "Rome fields 95 units, 86,000 men,\nas at Cannae. Very hard.";
-    return "Rome fields 57 units, 51,200 men:\nabout as strong as Hannibal.";
-}
-
-int RomanFormation(Slot slots[], Difficulty d)
+// Rome: 51 units, 45,600 men, a bit weaker than Hannibal's 50,100.
+int RomanFormation(Slot slots[])
 {
     int n = 0;
-    if (d == DIFFICULTY_HISTORICAL) {
-        AddLine(slots, &n, GROUP_VELITES, 16, 30, 10);           // light troops in front (15)
-        for (int row = 4; row <= 8; row++)
-            AddLine(slots, &n, GROUP_LEGIONS, 17, 30, row);      // deep block: 14 wide, 5 deep (70)
-        AddLine(slots, &n, GROUP_ROMAN_CAVALRY, 11, 15, 7);      // Roman cavalry by the river (5)
-        AddLine(slots, &n, GROUP_ALLIED_CAVALRY, 32, 36, 7);     // allied cavalry by the hills (5)
-    } else {
-        AddLine(slots, &n, GROUP_VELITES, 18, 28, 10);           // 11
-        for (int row = 5; row <= 8; row++)
-            AddLine(slots, &n, GROUP_LEGIONS, 19, 28, row);      // 10 wide, 4 deep (40)
-        AddLine(slots, &n, GROUP_ROMAN_CAVALRY, 14, 16, 7);      // 3
-        AddLine(slots, &n, GROUP_ALLIED_CAVALRY, 31, 33, 7);     // 3
-    }
+    AddLine(slots, &n, GROUP_VELITES, 19, 27, 10);           // light troops in front (9)
+    for (int row = 5; row <= 8; row++)
+        AddLine(slots, &n, GROUP_LEGIONS, 19, 27, row);      // 9 wide, 4 deep (36)
+    AddLine(slots, &n, GROUP_ROMAN_CAVALRY, 14, 16, 7);      // Roman cavalry by the river (3)
+    AddLine(slots, &n, GROUP_ALLIED_CAVALRY, 30, 32, 7);     // allied cavalry by the hills (3)
     return n;
+}
+
+// ================================================================ custom formation
+
+bool InDeployZone(Cell c)
+{
+    return c.j >= DEPLOY_TOP && c.j <= DEPLOY_BOTTOM &&
+           c.i >= DEPLOY_LEFT && c.i <= DEPLOY_RIGHT && IsPassable(c);
+}
+
+// The shape of each of Hannibal's groups, as in the straight line:
+// one string per row, 'X' = a unit, '.' = empty, rows separated by '/'.
+static const char *BLOCK_SHAPES[CARTHAGE_GROUP_COUNT] = {
+    "XXXX/XXXX",                    // left cavalry (8)
+    "XXX/.XX",                      // left Africans (5)
+    "XXXXXXXXXX/XXXXXXXXXX",        // centre (20)
+    "XXX/XX.",                      // right Africans (5)
+    "XXXX/XXXX",                    // right cavalry (8)
+    "XXXXXXXXX",                    // slingers (9)
+};
+
+int BlockCells(GroupId g, int rotation, Cell centre, Cell cells[])
+{
+    // Read the shape: x = column, y = row inside the block.
+    int count = 0, x = 0, y = 0, width = 0;
+    for (const char *p = BLOCK_SHAPES[g]; *p != '\0'; p++) {
+        if (*p == '/') {
+            y++;
+            x = 0;
+            continue;
+        }
+        if (*p == 'X')
+            cells[count++] = (Cell){ x, y };
+        x++;
+        if (x > width)
+            width = x;
+    }
+    int height = y + 1;
+
+    // Each quarter turn clockwise: (x, y) -> (height - 1 - y, x), and width/height swap.
+    for (int r = 0; r < rotation % 4; r++) {
+        for (int n = 0; n < count; n++)
+            cells[n] = (Cell){ height - 1 - cells[n].j, cells[n].i };
+        int swap = width;
+        width = height;
+        height = swap;
+    }
+
+    // Centre the block on `centre`.
+    for (int n = 0; n < count; n++) {
+        cells[n].i += centre.i - width / 2;
+        cells[n].j += centre.j - height / 2;
+    }
+    return count;
 }
 
 void CheckFormation(const char *name, const Slot slots[], int count)

@@ -2,8 +2,11 @@
 #include "battle.h"
 #include <stdlib.h>
 
-#define COMBAT_K      100.0f   // k in the combat formula (men)
+#define COMBAT_K      150.0f   // k in the combat formula (men); 1.5x the original 100
 #define RANGED_FACTOR 0.75f    // ranged attacks do 75% of melee damage
+#define CLASS_STRONG  2.0f     // damage against the class you beat (rock-paper-scissors)
+#define CLASS_WEAK    0.5f     // damage against the class that beats you
+#define REAR_BONUS    1.5f     // melee attack from behind the target
 
 // The 8 directions: (di, dj) pairs.
 static const int DIR_I[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
@@ -238,13 +241,41 @@ static void ShootArrow(int attacker, int target)
     arrowCount++;
 }
 
-// One side of a fight:  losses = k * attack * bonus / defense * random(0.8 .. 1.2) * factor
+// Rock-paper-scissors between classes: cavalry beats archers, archers beat
+// infantry, infantry beats cavalry. Returns the damage multiplier.
+static float ClassAdvantage(UnitClass attacker, UnitClass defender)
+{
+    if ((attacker == CLASS_CAVALRY  && defender == CLASS_ARCHER) ||
+        (attacker == CLASS_ARCHER   && defender == CLASS_INFANTRY) ||
+        (attacker == CLASS_INFANTRY && defender == CLASS_CAVALRY))
+        return CLASS_STRONG;
+    if ((defender == CLASS_CAVALRY  && attacker == CLASS_ARCHER) ||
+        (defender == CLASS_ARCHER   && attacker == CLASS_INFANTRY) ||
+        (defender == CLASS_INFANTRY && attacker == CLASS_CAVALRY))
+        return CLASS_WEAK;
+    return 1.0f;   // same class
+}
+
+// Is the attacker behind the target? Romans face south, so their rear is north
+// (a smaller row number); Hannibal's army faces north, so its rear is south.
+static bool IsRearAttack(int attacker, int target)
+{
+    int attackerRow = units[attacker].cell.j;
+    int targetRow = units[target].cell.j;
+    if (units[target].side == SIDE_ROME)
+        return attackerRow < targetRow;
+    return attackerRow > targetRow;
+}
+
+// One side of a fight:
+//   losses = k * attack * bonus * class advantage / defense * random(0.8 .. 1.2) * factor
 static void Hit(int attacker, int defender, float bonus, float factor)
 {
     const ClassStats *a = StatsOf(&units[attacker]);
     const ClassStats *d = StatsOf(&units[defender]);
     float random = GetRandomValue(80, 120) / 100.0f;
-    float losses = COMBAT_K * a->attack * bonus / d->defense * random * factor;
+    float advantage = ClassAdvantage(units[attacker].unitClass, units[defender].unitClass);
+    float losses = COMBAT_K * a->attack * bonus * advantage / d->defense * random * factor;
 
     int men = (int)(losses + 0.5f);
     if (men > units[defender].men)
@@ -265,7 +296,10 @@ void Attack(int attacker, int target)
     if (ranged) {
         Hit(attacker, target, 1.0f, RANGED_FACTOR);   // no bonus, no strike-back
     } else {
-        Hit(attacker, target, SurroundBonus(target, units[attacker].side), 1.0f);
+        float bonus = SurroundBonus(target, units[attacker].side);
+        if (IsRearAttack(attacker, target))
+            bonus *= REAR_BONUS;                      // hit from behind
+        Hit(attacker, target, bonus, 1.0f);
         if (IsAlive(&units[target]))
             Hit(target, attacker, 1.0f, 1.0f);        // the defender strikes back
     }
@@ -290,24 +324,6 @@ void ResolveAttacks(void)
 }
 
 // ================================================================ group orders
-
-const char *OrderName(Order o)
-{
-    switch (o) {
-        case ORDER_ADVANCE: return "Advance";
-        case ORDER_HOLD:    return "Hold";
-        default:            return "Charge";
-    }
-}
-
-const char *OrderHelp(Order o)
-{
-    switch (o) {
-        case ORDER_ADVANCE: return "march forward in formation";
-        case ORDER_HOLD:    return "stay, fight what is in range";
-        default:            return "every unit runs at the nearest enemy";
-    }
-}
 
 // Move a list of units, each toward its own goal, then mark them to attack.
 // Units closest to their goal move first, so the front ranks clear the way.
@@ -348,6 +364,80 @@ static int GroupList(GroupId g, int list[])
     return count;
 }
 
+// How many living units of group g stand next to cell c (not counting unit `ignore`).
+static int GroupNeighbours(Cell c, GroupId g, int ignore)
+{
+    int n = 0;
+    for (int d = 0; d < 8; d++) {
+        int other = UnitAtCell((Cell){ c.i + DIR_I[d], c.j + DIR_J[d] });
+        if (other >= 0 && other != ignore && units[other].group == g)
+            n++;
+    }
+    return n;
+}
+
+// Close ranks: once a group has lost units, its survivors fill the gaps by
+// stepping toward the group's centre, one cell at a time. It is free (it doesn't
+// use up the turn), but a unit takes at most `move` steps this way. A unit only
+// steps where it stays among its comrades (see keepsTogether), so the group
+// shrinks into a lump instead of stretching out. Units in contact with the enemy
+// stay put, so the fighting line holds.
+static void CloseRanks(GroupId g)
+{
+    int list[MAX_UNITS];
+    int count = GroupList(g, list);
+    int total = 0;
+    for (int k = 0; k < unitCount; k++)
+        if (units[k].group == g)
+            total++;
+    if (count == 0 || count == total)
+        return;   // nobody lost: keep the formation as it is
+
+    // The centre, in fractions of a cell (so there are no ties).
+    float ci = 0, cj = 0;
+    for (int n = 0; n < count; n++) {
+        ci += units[list[n]].cell.i;
+        cj += units[list[n]].cell.j;
+    }
+    ci /= count;
+    cj /= count;
+
+    int stepsTaken[MAX_UNITS] = { 0 };
+    bool anyMoved = true;
+    while (anyMoved) {
+        anyMoved = false;
+        for (int n = 0; n < count; n++) {
+            int k = list[n];
+            if (stepsTaken[n] >= StatsOf(&units[k])->move || EnemyInRange(k))
+                continue;
+
+            Cell here = units[k].cell;
+            float bestDist = (here.i - ci) * (here.i - ci) + (here.j - cj) * (here.j - cj);
+            int neighbours = GroupNeighbours(here, g, k);
+            Cell best = here;
+            for (int d = 0; d < 8; d++) {
+                Cell c = { here.i + DIR_I[d], here.j + DIR_J[d] };
+                if (!IsPassable(c) || UnitAtCell(c) >= 0)
+                    continue;
+                float dist = (c.i - ci) * (c.i - ci) + (c.j - cj) * (c.j - cj);
+                // Fine if it keeps as many comrades around, or if c is a gap inside
+                // the group (3+ comrades around it) and it loses at most one.
+                int around = GroupNeighbours(c, g, k);
+                bool keepsTogether = around >= neighbours || (around >= 3 && around >= neighbours - 1);
+                if (dist < bestDist && keepsTogether) {
+                    best = c;
+                    bestDist = dist;
+                }
+            }
+            if (best.i != here.i || best.j != here.j) {
+                units[k].cell = best;   // the unit glides there with the rest of the move
+                stepsTaken[n]++;
+                anyMoved = true;
+            }
+        }
+    }
+}
+
 Cell GroupCentre(GroupId g)
 {
     int list[MAX_UNITS];
@@ -371,39 +461,31 @@ void HoldGroup(GroupId g)
         units[list[n]].wantsAttack = true;
 }
 
-int GiveOrder(GroupId g, Order o)
+int ChargeGroup(GroupId g)
 {
     int list[MAX_UNITS];
     Cell goals[MAX_UNITS];
     int count = GroupList(g, list);
     int moving = 0;
 
-    if (o == ORDER_HOLD) {
-        HoldGroup(g);
-        return 0;
-    }
-
-    // Units already in contact stay where they are and fight.
+    // Units already in contact stay where they are and fight;
+    // the others run at the nearest enemy.
     for (int n = 0; n < count; n++) {
         int k = list[n];
         units[k].wantsAttack = true;
         if (EnemyInRange(k))
             continue;
-
-        Cell goal = units[k].cell;
-        if (o == ORDER_ADVANCE) {
-            // Straight ahead: up the map for Hannibal, down for Rome.
-            goal.j += (units[k].side == SIDE_CARTHAGE) ? -GRID_ROWS : GRID_ROWS;
-        } else {
-            int e = NearestEnemy(k);
-            if (e >= 0)
-                goal = units[e].cell;
-        }
+        int e = NearestEnemy(k);
+        if (e < 0)
+            continue;
         list[moving] = k;
-        goals[moving] = goal;
+        goals[moving] = units[e].cell;
         moving++;
     }
-    return MoveUnits(list, goals, moving);
+    int moved = MoveUnits(list, goals, moving);
+    if (moved > 0)
+        CloseRanks(g);
+    return moved;
 }
 
 void MoveGroupTo(GroupId g, Cell destination)
@@ -420,6 +502,7 @@ void MoveGroupTo(GroupId g, Cell destination)
         goals[n] = (Cell){ units[list[n]].cell.i + di, units[list[n]].cell.j + dj };
 
     MoveUnits(list, goals, count);
+    CloseRanks(g);
 }
 
 void ChargeEnemy(GroupId g, int enemy)
@@ -439,6 +522,7 @@ void ChargeEnemy(GroupId g, int enemy)
         moving++;
     }
     MoveUnits(list, goals, moving);
+    CloseRanks(g);
 }
 
 void PlanRomanTurn(void)
@@ -462,6 +546,8 @@ void PlanRomanTurn(void)
         moving++;
     }
     MoveUnits(list, goals, moving);
+    for (int g = CARTHAGE_GROUP_COUNT; g < GROUP_COUNT; g++)
+        CloseRanks((GroupId)g);
 }
 
 // ================================================================ pop-ups and arrows

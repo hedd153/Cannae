@@ -23,22 +23,22 @@ Known challenge: in many games (e.g. Total War's Cannae scenario) the envelopmen
 ## 3. Game structure (current version)
 
 ```
-Briefing → Difficulty → Deployment (preset formation) → Battle (10 turns max) → Result: Victory / Defeat
+Briefing → Deployment (preset or custom formation) → Battle (10 turns max) → Result: Victory / Defeat
 ```
 
-### 3.0 Difficulty ✅
-- **Historically accurate**: Rome fields 95 units, 86,000 men (legions 14 wide × 5 deep).
-- **Fun**: Rome fields 57 units, 51,200 men, about as strong as Hannibal (legions 10 wide × 4 deep, 11 velites, 3 + 3 cavalry).
-- After the result screen, Enter goes back to the difficulty choice.
+### 3.0 Army sizes ✅
+- Single mode (the old "historically accurate" mode was removed): Rome fields **51 units, 45,600 men** (legions 9 wide × 4 deep, 9 velites, 3 + 3 cavalry), a bit weaker than Hannibal's 50,100.
+- After the result screen, Enter goes back to the formation choice.
 
 ### 3.1 Briefing
 Short historical text: situation, forces, objective.
 
-### 3.2 Deployment: **preset formations** ✅
+### 3.2 Deployment: **preset or custom formation** ✅
 - The player **chooses one formation from a list** (hovering a choice previews it on the map); units are placed automatically.
 - Prototype formations ✅: **straight line** and **"Hannibal's crescent"** (forward-bulging centre of Gauls/Spaniards, African veterans held back on the wings, cavalry on both flanks). More can be added later.
+- **Your own formation** ✅ (third choice): the player places **one block per group**, Tetris-style: a **tray slides down from the top** of the screen showing the 6 blocks, each with the group's straight-line shape (cavalry 4×2, Africans 3+2, centre 10×2, slingers 9×1). The player **clicks a block in the tray** (or presses 1–6), in any order; it then follows the mouse (blue if it fits, red if not). **Left-click** places it, **R** rotates it 90°, **right-click** puts it back in the tray. Clicking a placed block picks it up again; right-clicking it sends it back to the tray. **Enter** marches the army out once all 6 are placed. Blocks must lie entirely inside the **deploy zone** (rows 16–25, columns 10–36, passable cells only, outlined in light blue) and not overlap.
 - Hannibal's units **march out of the bottom camp** into position, one after the other ✅.
-- Then the Roman AI deploys: its units **march out of the top camp** into a fixed historical formation ✅ (velites in front, a deep block of legions 14 wide × 5 deep, cavalry on both wings).
+- Then the Roman AI deploys: its units **march out of the top camp** into a fixed historical formation ✅ (velites in front, a deep block of legions 9 wide × 4 deep, cavalry on both wings).
 - Space skips the march.
 
 ### 3.3 Battle
@@ -67,9 +67,8 @@ The player commands **groups**, not single units. Hannibal's army has 6 groups:
 (The Roman AI's groups, for names only: Velites, Legions, Roman cavalry, Italian allied cavalry.)
 
 Controls:
-- **Click a row of the groups panel** or **right-click** one of your units → select its group. Left-clicking your own unit on the map does nothing.
+- **Left-click** one of your units (or a row of the groups panel) → select its group. **Right-click** → deselect (a right drag scrolls the map).
 - With a group selected, its **range** is outlined in light blue (every cell at least one of its units can reach this turn) ✅. **Left-click the map** → the whole group moves there **keeping its shape** (a ghost preview shows where; units go as far as their range allows); **left-click an enemy** → the group **charges** it.
-- **Right-click** one of your units (or a panel row) → **order menu**: **Advance** (march straight forward in formation), **Hold** (stay, fight what is in range), **Charge** (each unit runs at the nearest enemy).
 - **G** → every group that hasn't acted charges. If none of their units can move, a notice **"Units cannot advance further"** appears in the top-right corner ✅.
 - **Space / Enter** or the **End turn** button → end the turn.
 - **Undo turn** button or **Z** → everything goes back to how it was at the start of this turn (units, losses), so the orders can be given again ✅. It cannot go back past the Roman move.
@@ -93,7 +92,7 @@ No endings and no post-battle decision for now: see *Later*.
 
 ## 4. Units ✅
 
-**About 150 units on the map** ✅, like the reference image (not one figure per soldier). Each unit stands for a block of men; its **strength** (men) is what the casualty ratios use. Split ✅, close to the historical ratio: **Rome 95 units (86,000 men), Carthage 55 units (50,100 men)**.
+**About 100 units on the map** ✅, like the reference image (not one figure per soldier). Each unit stands for a block of men; its **strength** (men) is what the casualty ratios use. Split ✅: **Rome 51 units (45,600 men), Carthage 55 units (50,100 men)** (the historical 86,000 Romans were dropped as too hard).
 
 Stats per unit: **strength** (men), **attack**, **defense**, **movement** (cells/turn). No facing, no morale (see *Later*).
 
@@ -119,6 +118,7 @@ Generals: **no effect yet** ✅; not on the map in the prototype.
 1. **Square grid**, screen-aligned, on the map image (see section 7), with terrain: river, camp, mountains, town, open ground, out-of-bounds.
 2. **8-direction movement** on the grid (diagonals allowed) ✅.
 3. **Movement** ✅: **friendly units never block**: a unit can pass through them, and if it stops on a cell held by a friend of **another group**, that friend steps aside to a free neighbouring cell (or swaps places if there is none). E.g. the centre can advance through its own slingers; the velites fall back through the legions. **Enemy units block** movement.
+   - **Close ranks** ✅: after a group moves (any order, both sides), if it has lost units, its survivors close the gaps on the way: they step toward the group's centre until it forms a compact lump. Free (no turn cost), at most `move` extra steps per unit; units in contact with the enemy stay put so the fighting line holds.
 4. **Terrain** ✅: **river, mountains, the town of Cannae and out-of-bounds are impassable**; camps and open ground are passable. Camp effects: see *Later*.
 5. **Surrounding is rewarded**: the more units attack the same enemy from around it, the bigger the bonus (see 5.1).
 6. **No command limit:** every group can act each turn.
@@ -129,17 +129,19 @@ Generals: **no effect yet** ✅; not on the map in the prototype.
 
 When unit A attacks unit B:
 
-$$\text{losses}_B = k \cdot \frac{\text{attack}_A \times \text{bonus}}{\text{defense}_B} \times \varepsilon, \qquad \varepsilon \in [0.8,\ 1.2] \text{ (uniform random)}$$
+$$\text{losses}_B = k \cdot \frac{\text{attack}_A \times \text{bonus} \times \text{class}}{\text{defense}_B} \times \varepsilon, \qquad \varepsilon \in [0.8,\ 1.2] \text{ (uniform random)}$$
 
-- $k$: scaling constant in men (start with $k = 100$, tune by playtesting).
+- $k$: scaling constant in men **$k = 150$** ✅ (was 100; raised by half to make fights bloodier). Tune by playtesting.
 - **bonus = surround bonus**, from the number $n$ of A's side units **adjacent** to B. $n$ **includes the attacker A** (a lone attacker has $n = 1$) ✅. Units shooting from range (not adjacent) **do not count** toward $n$, and **ranged attacks never get the surround bonus** (always ×1, then ×0.75 for range) ✅.
 
   | $n$ | 1 | 2 | 3 | 4+ |
   |---|---|---|---|---|
   | bonus | ×1 | ×1.25 | ×1.5 | ×2 |
 
-- **In melee the defender strikes back** in the same attack, using its own attack against the attacker's defense, **without** the surround bonus (and with its own $\varepsilon$).
-- Example: veterans (attack 8) hit a legion (defense 6) that has 3 Carthaginian units around it: $100 \times \frac{8 \times 1.5}{6} \times \varepsilon = 200\,\varepsilon$, so between 160 and 240 Roman losses.
+- **In melee the defender strikes back** in the same attack, using its own attack against the attacker's defense, **without** the surround or rear bonus (but with its class advantage) (and with its own $\varepsilon$).
+- **Rear attack** ✅: a melee attack from **behind** the target multiplies the bonus by **×1.5** (stacks with the surround bonus). The Romans face south, so their rear is **north** (attacker on a smaller row); Hannibal's army faces north, so its rear is south. Ranged attacks and strike-backs never get it.
+- **Class advantage (rock-paper-scissors)** ✅: **cavalry beats archers, archers beat infantry, infantry beats cavalry**. class = **×2** against the class you beat, **×0.5** against the class that beats you, ×1 for the same class. It applies to every hit: melee, ranged and strike-backs.
+- Example: African infantry (attack 6) hit a legion (defense 6, same class: ×1) that has 3 Carthaginian units around it: $150 \times \frac{6 \times 1.5 \times 1}{6} \times \varepsilon = 225\,\varepsilon$, so between 180 and 270 Roman losses.
 
 ## 6. Enemy AI (Rome)
 
@@ -216,7 +218,7 @@ $$x = O_x + i\,s, \qquad y = O_y + j\,s \qquad\qquad i = \left\lfloor \frac{x - 
 - [ ] **Endings + post-battle decision** ("March on Rome?", rest and recruit, court the Italian allies). **Remind the user about this** once the battle works.
 - [ ] **Victory levels** (marginal / decisive / total) based on Δ.
 - [ ] **Morale and routs.** Draft rules: a unit routs when its morale drops below 30% of its starting morale; it stops fighting, flees toward its own map edge (Rome: top, Carthage: bottom) and disappears at the edge; no rallying; routs can spread to adjacent friendly units; remaining men of routed units count as losses.
-- [ ] **Facing** with flank (×1.5) / rear (×2) attack bonuses.
+- [ ] **Facing** (units turning) with side-flank bonuses. A fixed rear bonus already exists (5.1).
 - [ ] **Generals' effect** (e.g. bonus to nearby units).
 - [ ] **Terrain effects**: camp movement costs, combat modifiers (river, hill).
 - [ ] **General portraits** (Hannibal, Varro, Paullus...).

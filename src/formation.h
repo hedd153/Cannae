@@ -8,17 +8,9 @@
 typedef enum {
     FORMATION_STRAIGHT,
     FORMATION_CRESCENT,
+    FORMATION_CUSTOM,     // the player places one block per group
     FORMATION_COUNT
 } Formation;
-
-typedef enum {
-    DIFFICULTY_HISTORICAL,   // Rome as at Cannae: 95 units, 86,000 men
-    DIFFICULTY_FUN,          // Rome about as strong as Hannibal: 57 units, 51,200 men
-    DIFFICULTY_COUNT
-} Difficulty;
-
-const char *DifficultyName(Difficulty d);
-const char *DifficultyDescription(Difficulty d);
 
 // One place in a formation: which group's unit stands on which cell.
 typedef struct {
@@ -31,11 +23,28 @@ typedef struct {
 const char *FormationName(Formation f);
 const char *FormationDescription(Formation f);
 
-// Fill `slots` with Hannibal's army in formation f. Returns the number of slots.
+// Fill `slots` with Hannibal's army in formation f (straight or crescent;
+// a custom formation is built by the player). Returns the number of slots.
 int CarthageFormation(Formation f, Slot slots[]);
 
-// Fill `slots` with the Roman deployment (smaller in Fun mode). Returns the number of slots.
-int RomanFormation(Slot slots[], Difficulty d);
+// Fill `slots` with the Roman deployment. Returns the number of slots.
+int RomanFormation(Slot slots[]);
+
+// ---------------------------------------------------------------- custom formation
+
+// Where the player may place blocks: a band on Hannibal's side of the field.
+#define DEPLOY_TOP     16
+#define DEPLOY_BOTTOM  25
+#define DEPLOY_LEFT    10
+#define DEPLOY_RIGHT   36
+
+bool InDeployZone(Cell c);
+
+#define MAX_BLOCK_CELLS 20
+
+// The cells of group g's block, turned `rotation` quarter turns clockwise,
+// centred on `centre`. Returns how many cells (= the group's number of units).
+int BlockCells(GroupId g, int rotation, Cell centre, Cell cells[]);
 
 // Print a warning for every slot on an impassable cell or on a cell used twice.
 void CheckFormation(const char *name, const Slot slots[], int count);
