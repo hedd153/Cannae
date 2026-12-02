@@ -2,3 +2,6 @@
 cannae.exe
 *.dll
 *.o
+
+# personal notes, not part of the game
+issues/
