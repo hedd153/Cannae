@@ -6,15 +6,15 @@
 
 // Placeholder values, to be tuned by playtesting.  [side][class]
 // Totals: Carthage 30 inf x 1000 + 16 cav x 750 + 9 archers x 900 = 50,100 men in 55 units
-//         Rome     70 inf x 1000 + 10 cav x 400 + 15 archers x 800 = 86,000 men in 95 units
+//         Rome     27 inf x 1000 +  6 cav x 400 +  9 archers x 800 = 36,600 men in 42 units
 const ClassStats CLASS_STATS[2][CLASS_COUNT] = {
     // SIDE_CARTHAGE     name        men  att def move ranged
     { { "Infantry",  1000, 6, 6, 2, false },
-      { "Cavalry",    750, 7, 5, 4, false },
+      { "Cavalry",    750, 7, 7, 4, false },   // a bit stronger than infantry
       { "Archers",    900, 4, 3, 3, true  } },
     // SIDE_ROME
     { { "Infantry",  1000, 6, 6, 2, false },
-      { "Cavalry",    400, 5, 4, 4, false },
+      { "Cavalry",    400, 7, 7, 4, false },   // a bit stronger than infantry
       { "Archers",    800, 3, 3, 3, true  } },
 };
 

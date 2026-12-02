@@ -218,6 +218,15 @@ void DrawFormationPreview(Formation f)
     DrawSlots(slots, count, 0.5f);
 }
 
+void DrawRomanPreview(RomanPlan p)
+{
+    Slot slots[MAX_SLOTS];
+    int count = RomanFormation(p, slots);
+    for (int s = 0; s < count; s++)
+        DrawClassShape(CellCenter(slots[s].cell), GROUPS[slots[s].group].unitClass, UNIT_SIZE,
+                       Fade(ROME_COLOR, 0.5f), Fade(BLACK, 0.3f));
+}
+
 void DrawDeployZone(void)
 {
     static bool zone[GRID_ROWS][GRID_COLS];
@@ -348,7 +357,7 @@ void DrawBriefing(void)
 
     int x = (int)box.x + 40;
     DrawText("Cannae, Apulia - 2 August 216 BC", x, 155, 34, GOLD);
-    DrawText("A Roman army of about 45,000 men under the consuls Varro and\n"
+    DrawText("A Roman army of about 37,000 men under the consuls Varro and\n"
              "Paullus has come to crush you on the plain between the river\n"
              "Aufidus and the hills of Cannae.\n\n"
              "You command about 50,000: Gallic and Spanish infantry, African\n"
@@ -357,7 +366,7 @@ void DrawBriefing(void)
              "African blocks, the centre and the skirmishers.\n"
              "Surround the Romans: the more of your units touch an enemy unit,\n"
              "the harder it is hit.\n\n"
-             "After 10 turns you win if Rome has lost a larger share of its army.",
+             "After 15 turns you win if Rome has lost a larger share of its army.",
              x, 215, 20, RAYWHITE);
     DrawTextCentered("Press Enter to continue", SCREEN_WIDTH / 2, 580, 20, GOLD);
 }
@@ -495,8 +504,12 @@ void DrawUnitTooltip(int k)
     snprintf(line1, sizeof line1, "%s", GROUPS[u->group].troops);
     snprintf(line2, sizeof line2, "%s - %s", GROUPS[u->group].name, s->name);
     snprintf(line3, sizeof line3, "Men: %s / %s", Men(u->men), Men(u->startMen));
-    snprintf(line4, sizeof line4, "Attack %d  Defense %d  Move %d%s",
-             s->attack, s->defense, s->move, s->ranged ? "  Range 2" : "");
+    if (s->ranged)
+        snprintf(line4, sizeof line4, "Attack %d  Defense %d  Move %d  Range %d",
+                 s->attack, s->defense, s->move, RANGED_RANGE);
+    else
+        snprintf(line4, sizeof line4, "Attack %d  Defense %d  Move %d",
+                 s->attack, s->defense, s->move);
 
     Vector2 m = GetMousePosition();
     int width = MeasureText(line4, 16) + 20;

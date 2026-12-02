@@ -4,8 +4,8 @@
 
 #define COMBAT_K      150.0f   // k in the combat formula (men); 1.5x the original 100
 #define RANGED_FACTOR 0.75f    // ranged attacks do 75% of melee damage
-#define CLASS_STRONG  2.0f     // damage against the class you beat (rock-paper-scissors)
-#define CLASS_WEAK    0.5f     // damage against the class that beats you
+#define CLASS_STRONG       2.0f   // infantry against cavalry
+#define CLASS_VERY_STRONG  3.0f   // infantry against archers
 #define REAR_BONUS    1.5f     // melee attack from behind the target
 
 // The 8 directions: (di, dj) pairs.
@@ -179,7 +179,7 @@ bool CanAttack(int attacker, int target)
         return false;
 
     int d = Distance(a->cell, t->cell);
-    return d == 1 || (d == 2 && StatsOf(a)->ranged);
+    return d == 1 || (d <= RANGED_RANGE && StatsOf(a)->ranged);
 }
 
 // Is there an enemy unit k could attack from where it stands?
@@ -189,7 +189,7 @@ static bool EnemyInRange(int k)
         if (!IsAlive(&units[e]) || units[e].side == units[k].side)
             continue;
         int d = Distance(units[k].cell, units[e].cell);
-        if (d == 1 || (d == 2 && StatsOf(&units[k])->ranged))
+        if (d == 1 || (d <= RANGED_RANGE && StatsOf(&units[k])->ranged))
             return true;
     }
     return false;
@@ -241,19 +241,15 @@ static void ShootArrow(int attacker, int target)
     arrowCount++;
 }
 
-// Rock-paper-scissors between classes: cavalry beats archers, archers beat
-// infantry, infantry beats cavalry. Returns the damage multiplier.
+// Class advantage: infantry beats cavalry (x2) and archers (x3);
+// cavalry and archers are even. The losing side hits x1/2 or x1/3.
 static float ClassAdvantage(UnitClass attacker, UnitClass defender)
 {
-    if ((attacker == CLASS_CAVALRY  && defender == CLASS_ARCHER) ||
-        (attacker == CLASS_ARCHER   && defender == CLASS_INFANTRY) ||
-        (attacker == CLASS_INFANTRY && defender == CLASS_CAVALRY))
-        return CLASS_STRONG;
-    if ((defender == CLASS_CAVALRY  && attacker == CLASS_ARCHER) ||
-        (defender == CLASS_ARCHER   && attacker == CLASS_INFANTRY) ||
-        (defender == CLASS_INFANTRY && attacker == CLASS_CAVALRY))
-        return CLASS_WEAK;
-    return 1.0f;   // same class
+    if (attacker == CLASS_INFANTRY && defender == CLASS_CAVALRY) return CLASS_STRONG;
+    if (attacker == CLASS_INFANTRY && defender == CLASS_ARCHER)  return CLASS_VERY_STRONG;
+    if (attacker == CLASS_CAVALRY  && defender == CLASS_INFANTRY) return 1.0f / CLASS_STRONG;
+    if (attacker == CLASS_ARCHER   && defender == CLASS_INFANTRY) return 1.0f / CLASS_VERY_STRONG;
+    return 1.0f;   // same class, or cavalry against archers
 }
 
 // Is the attacker behind the target? Romans face south, so their rear is north
@@ -291,7 +287,7 @@ static void Hit(int attacker, int defender, float bonus, float factor)
 
 void Attack(int attacker, int target)
 {
-    bool ranged = Distance(units[attacker].cell, units[target].cell) == 2;
+    bool ranged = Distance(units[attacker].cell, units[target].cell) >= 2;
 
     if (ranged) {
         Hit(attacker, target, 1.0f, RANGED_FACTOR);   // no bonus, no strike-back

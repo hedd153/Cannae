@@ -59,8 +59,10 @@ int CarthageFormation(Formation f, Slot slots[])
             AddLine(slots, &n, GROUP_CENTRE, col, col, front);             // the arc (13 units)
             if (c >= 3 && c <= 9)
                 AddLine(slots, &n, GROUP_CENTRE, col, col, front + 1);     // 2nd rank in the middle (7)
-            if (c >= 2 && c <= 10)
-                AddLine(slots, &n, GROUP_SKIRMISHERS, col, col, front - 2); // slinger screen (9)
+            // Slingers in two bands in front of the horns, with a gap in the middle
+            // (5 on the left, 4 on the right).
+            if (c <= 4 || c >= 9)
+                AddLine(slots, &n, GROUP_SKIRMISHERS, col, col, front - 2);
         }
 
         // African veterans: a deep column on each side, set back behind the tips.
@@ -78,13 +80,39 @@ int CarthageFormation(Formation f, Slot slots[])
     return n;
 }
 
-// Rome: 51 units, 45,600 men, a bit weaker than Hannibal's 50,100.
-int RomanFormation(Slot slots[])
+const char *RomanFormationName(RomanPlan p)
+{
+    if (p == ROME_BLOCK) return "The great block";
+    return "The wedge";
+}
+
+const char *RomanFormationDescription(RomanPlan p)
+{
+    if (p == ROME_BLOCK)
+        return "A deep wall of legions, as in 216 BC.\nSlow, but very hard to break.";
+    return "Legions in a spearhead aimed at\nyour centre. Can you close the jaws?";
+}
+
+// Both plans: 42 units, 36,600 men (27 legions, 9 velites, 6 cavalry),
+// weaker than Hannibal's 50,100.
+int RomanFormation(RomanPlan p, Slot slots[])
 {
     int n = 0;
-    AddLine(slots, &n, GROUP_VELITES, 19, 27, 10);           // light troops in front (9)
-    for (int row = 5; row <= 8; row++)
-        AddLine(slots, &n, GROUP_LEGIONS, 19, 27, row);      // 9 wide, 4 deep (36)
+    if (p == ROME_BLOCK) {
+        AddLine(slots, &n, GROUP_VELITES, 19, 27, 10);           // light troops in front (9)
+        for (int row = 6; row <= 8; row++)
+            AddLine(slots, &n, GROUP_LEGIONS, 19, 27, row);      // 9 wide, 3 deep (27)
+    } else {
+        // A triangle pointing at Hannibal: 1 + 3 + 5 + 7 units, on a base of 11 (27).
+        AddLine(slots, &n, GROUP_LEGIONS, 23, 23, 11);
+        AddLine(slots, &n, GROUP_LEGIONS, 22, 24, 10);
+        AddLine(slots, &n, GROUP_LEGIONS, 21, 25, 9);
+        AddLine(slots, &n, GROUP_LEGIONS, 20, 26, 8);
+        AddLine(slots, &n, GROUP_LEGIONS, 18, 28, 7);
+        // Velites beside the tip, one band on each side (4 + 5).
+        AddLine(slots, &n, GROUP_VELITES, 17, 20, 10);
+        AddLine(slots, &n, GROUP_VELITES, 26, 30, 10);
+    }
     AddLine(slots, &n, GROUP_ROMAN_CAVALRY, 14, 16, 7);      // Roman cavalry by the river (3)
     AddLine(slots, &n, GROUP_ALLIED_CAVALRY, 30, 32, 7);     // allied cavalry by the hills (3)
     return n;

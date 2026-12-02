@@ -25,6 +25,7 @@ void DrawArrows(void);
 void DrawPopups(void);
 void DrawFormationPreview(Formation f);              // the custom one shows the deploy zone
 void DrawSlots(const Slot slots[], int count, float alpha);   // units standing on formation slots
+void DrawRomanPreview(RomanPlan p);                  // the Roman army in formation p, faded
 void DrawDeployZone(void);                           // where custom blocks may be placed
 void DrawBlockGhost(GroupId g, const Cell cells[], int count, bool valid);   // block under the mouse
 

@@ -19,6 +19,8 @@ typedef enum {
     CLASS_COUNT
 } UnitClass;
 
+#define RANGED_RANGE 4   // how far ranged units shoot, in cells (was 2)
+
 // Stats shared by every unit of one class on one side (see the table in unit.c).
 typedef struct {
     const char *name;
@@ -26,7 +28,7 @@ typedef struct {
     int attack;
     int defense;
     int move;         // cells per turn
-    bool ranged;      // can also attack 2 cells away
+    bool ranged;      // can also attack up to RANGED_RANGE cells away
 } ClassStats;
 
 extern const ClassStats CLASS_STATS[2][CLASS_COUNT];   // [side][class]

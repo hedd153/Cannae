@@ -23,7 +23,7 @@ void ComputeReachable(int k, bool reach[GRID_ROWS][GRID_COLS]);
 // (shown as the group's range when it is selected).
 void ComputeGroupRange(GroupId g, bool range[GRID_ROWS][GRID_COLS]);
 
-// Can `attacker` attack `target` right now? (adjacent, or 2 cells away for ranged units)
+// Can `attacker` attack `target` right now? (adjacent, or up to RANGED_RANGE cells away for ranged units)
 bool CanAttack(int attacker, int target);
 
 // Resolve one attack (losses, strike-back, pop-ups).

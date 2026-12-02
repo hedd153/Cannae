@@ -1,8 +1,9 @@
 // main.c — Cannae prototype: game phases, player input and camera.
 //
-//   Briefing -> choose a formation (or place your own blocks)
+//   Briefing -> choose the Roman formation to face
+//   -> choose your formation (or place your own blocks)
 //   -> Hannibal's army marches out of the bottom camp
-//   -> the Roman army marches out of the top camp -> 10 turns of battle -> result
+//   -> the Roman army marches out of the top camp -> 15 turns of battle -> result
 //
 // The player commands groups (left cavalry, centre, ...), not single units:
 //   left-click a unit (or a row of the side panel)  select its group
@@ -21,7 +22,7 @@
 #include <stdio.h>
 #include <time.h>
 
-#define MAX_TURNS      10
+#define MAX_TURNS      15
 #define SPAWN_INTERVAL 0.04f    // seconds between two units leaving the camp
 #define ROME_PAUSE     1.2f     // seconds to look at the Roman attacks before your turn
 #define SCROLL_SPEED   600.0f   // screen pixels per second, for the keys
@@ -34,6 +35,7 @@ static const Vector2 TOP_CAMP    = { 392.0f, 309.0f };   // Roman camp
 
 typedef enum {
     PHASE_BRIEFING,
+    PHASE_OPPONENT,          // the player picks the Roman formation to face
     PHASE_FORMATION,         // the player picks a formation
     PHASE_CUSTOM,            // the player places one block per group
     PHASE_DEPLOY_CARTHAGE,   // Hannibal's army marches into position
@@ -46,7 +48,8 @@ typedef enum {
 static Phase phase = PHASE_BRIEFING;
 static float phaseTime = 0.0f;    // seconds since the phase started
 static int turn = 1;
-static int hoveredChoice = -1;        // button under the mouse in the formation menu
+static int hoveredChoice = -1;        // button under the mouse in a choice menu
+static RomanPlan romanPlan = ROME_BLOCK;   // the Roman formation the player chose to face
 
 // Custom formation: the player picks a block from the tray at the top, then places it.
 static bool blockPlaced[CARTHAGE_GROUP_COUNT];                    // this group's block is on the map
@@ -154,7 +157,7 @@ static void StartDeployment(const Slot slots[], int count)
 static void StartRomanDeployment(void)
 {
     Slot slots[MAX_SLOTS];
-    int count = RomanFormation(slots);
+    int count = RomanFormation(romanPlan, slots);
 
     MarchOutOfCamp(slots, count, TOP_CAMP);
     phase = PHASE_DEPLOY_ROME;
@@ -506,6 +509,23 @@ static void UpdateCustomFormation(Cell hovered)
 
 // ================================================================ main helpers
 
+// A menu of `count` big buttons: updates hoveredChoice and returns the button
+// clicked (or the number key pressed, 1 = first), or -1 if none this frame.
+static int UpdateChoiceMenu(int count)
+{
+    hoveredChoice = -1;
+    for (int c = 0; c < count; c++)
+        if (CheckCollisionPointRec(GetMousePosition(), ChoiceButtonRect(c, count)))
+            hoveredChoice = c;
+
+    for (int c = 0; c < count; c++)
+        if (IsKeyPressed(KEY_ONE + c))
+            return c;
+    if (hoveredChoice >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        return hoveredChoice;
+    return -1;
+}
+
 // Is the mouse over a window/panel (so it isn't pointing at the map)?
 static bool MouseOverUi(void)
 {
@@ -533,7 +553,8 @@ int main(void)
     Slot slots[MAX_SLOTS];
     CheckFormation("straight line", slots, CarthageFormation(FORMATION_STRAIGHT, slots));
     CheckFormation("crescent", slots, CarthageFormation(FORMATION_CRESCENT, slots));
-    CheckFormation("roman", slots, RomanFormation(slots));
+    CheckFormation("roman block", slots, RomanFormation(ROME_BLOCK, slots));
+    CheckFormation("roman wedge", slots, RomanFormation(ROME_WEDGE, slots));
 
     Camera2D camera = { 0 };
     camera.offset = (Vector2){ SCREEN_WIDTH / 2.0f, SCREEN_HEIGHT / 2.0f };
@@ -562,22 +583,22 @@ int main(void)
         case PHASE_BRIEFING:
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) ||
                 IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                phase = PHASE_FORMATION;
+                phase = PHASE_OPPONENT;
             break;
+
+        case PHASE_OPPONENT: {
+            // One big button per Roman formation: click one, or press 1 / 2.
+            int chosen = UpdateChoiceMenu(ROME_FORMATION_COUNT);
+            if (chosen >= 0) {
+                romanPlan = (RomanPlan)chosen;
+                phase = PHASE_FORMATION;
+            }
+            break;
+        }
 
         case PHASE_FORMATION: {
             // One big button per formation: click one, or press 1 / 2 / 3.
-            hoveredChoice = -1;
-            for (int c = 0; c < FORMATION_COUNT; c++)
-                if (CheckCollisionPointRec(GetMousePosition(), ChoiceButtonRect(c, FORMATION_COUNT)))
-                    hoveredChoice = c;
-
-            int chosen = -1;
-            if (IsKeyPressed(KEY_ONE)) chosen = 0;
-            else if (IsKeyPressed(KEY_TWO)) chosen = 1;
-            else if (IsKeyPressed(KEY_THREE)) chosen = 2;
-            else if (hoveredChoice >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) chosen = hoveredChoice;
-
+            int chosen = UpdateChoiceMenu(FORMATION_COUNT);
             if (chosen == FORMATION_CUSTOM) {
                 StartCustomFormation();
             } else if (chosen >= 0) {
@@ -618,7 +639,7 @@ int main(void)
             if (IsKeyPressed(KEY_ENTER)) {
                 ClearUnits();
                 ClearEffects();
-                phase = PHASE_FORMATION;
+                phase = PHASE_OPPONENT;
             }
             break;
         }
@@ -636,8 +657,15 @@ int main(void)
             DrawTexture(map, 0, 0, WHITE);
             if (showOverlay)
                 DrawDebugOverlay();
-            if (phase == PHASE_FORMATION && hoveredChoice >= 0)
-                DrawFormationPreview((Formation)hoveredChoice);
+            // Menus: preview the formation under the mouse (and, while you pick yours,
+            // the Romans you chose to face).
+            if (phase == PHASE_OPPONENT && hoveredChoice >= 0)
+                DrawRomanPreview((RomanPlan)hoveredChoice);
+            if (phase == PHASE_FORMATION) {
+                DrawRomanPreview(romanPlan);
+                if (hoveredChoice >= 0)
+                    DrawFormationPreview((Formation)hoveredChoice);
+            }
 
             // Custom formation: the zone, the blocks already placed, the held one under the mouse.
             if (phase == PHASE_CUSTOM) {
@@ -683,6 +711,17 @@ int main(void)
         case PHASE_BRIEFING:
             DrawBriefing();
             break;
+        case PHASE_OPPONENT: {
+            const char *names[ROME_FORMATION_COUNT], *descs[ROME_FORMATION_COUNT];
+            for (int p = 0; p < ROME_FORMATION_COUNT; p++) {
+                names[p] = RomanFormationName((RomanPlan)p);
+                descs[p] = RomanFormationDescription((RomanPlan)p);
+            }
+            DrawChoiceMenu("Choose your opponent",
+                           "How will the Romans line up? Hover to preview - click (or press 1 / 2)",
+                           names, descs, ROME_FORMATION_COUNT, hoveredChoice);
+            break;
+        }
         case PHASE_FORMATION: {
             const char *names[FORMATION_COUNT], *descs[FORMATION_COUNT];
             for (int f = 0; f < FORMATION_COUNT; f++) {

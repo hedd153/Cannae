@@ -27,8 +27,18 @@ const char *FormationDescription(Formation f);
 // a custom formation is built by the player). Returns the number of slots.
 int CarthageFormation(Formation f, Slot slots[]);
 
+// The Roman army's formation, chosen by the player before the battle.
+typedef enum {
+    ROME_BLOCK,     // the historical deep block
+    ROME_WEDGE,     // a spearhead aimed at Hannibal's centre
+    ROME_FORMATION_COUNT
+} RomanPlan;
+
+const char *RomanFormationName(RomanPlan p);
+const char *RomanFormationDescription(RomanPlan p);
+
 // Fill `slots` with the Roman deployment. Returns the number of slots.
-int RomanFormation(Slot slots[]);
+int RomanFormation(RomanPlan p, Slot slots[]);
 
 // ---------------------------------------------------------------- custom formation
 
